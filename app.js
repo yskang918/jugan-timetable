@@ -184,12 +184,21 @@ const App = {
         const turningOn = !wData.holidays[d];
         wData.holidays[d] = turningOn;
         if (turningOn) {
-            // 잠그는 요일에 이미 들어간 내용·전담 고정은 모두 비운다
+            // 잠그는 요일에 손으로 넣은 내용은 비우되, 전담 토글로 이미 채워진 칸은 그대로 둔다.
+            // (전담은 휴일에도 배정할 수 있어야 하므로 — toggleSpecialistThisWeek 참고)
             for (let c = 1; c <= this.state.config.classCount; c++) {
                 const cStr = String(c);
-                if (wData.classes[cStr]) wData.classes[cStr][d] = [];
-                if (wData.specialistCells?.[cStr]) delete wData.specialistCells[cStr][d];
-                if (wData.bgColors?.[cStr]) delete wData.bgColors[cStr][d];
+                const arr = wData.classes[cStr]?.[d] || [];
+                arr.forEach((v, p) => {
+                    if (!v) return;
+                    if (wData.specialistCells?.[cStr]?.[d]?.[p]) return; // 전담 고정 칸은 보존
+                    arr[p] = '';
+                });
+                if (wData.bgColors?.[cStr]?.[d]) {
+                    Object.keys(wData.bgColors[cStr][d]).forEach(p => {
+                        if (!wData.specialistCells?.[cStr]?.[d]?.[p]) delete wData.bgColors[cStr][d][p];
+                    });
+                }
             }
         }
         this.state.tileSel = null;
@@ -489,8 +498,13 @@ const App = {
                 if (headBtn) { e.preventDefault(); return; } // 3단계에서는 요일 잠금을 건드리지 않음
                 e.preventDefault();
 
+                // 입력칸이 열려 있는 상태에서 다른 칸을 누른 것이라면, 그 칸의 정체를 먼저
+                // 기억해둔다 — 아래 커밋 과정이 tileSel을 비워버려서, 그대로 두면 "맞바꾸기"가
+                // 아니라 새로 하나만 선택한 것처럼 되어버리기 때문(둘째 칸을 눌러도 안 바뀌는 버그).
                 const openInput = el.querySelector('.ts-tile-input');
+                let pendingSwapFrom = null;
                 if (openInput) {
+                    pendingSwapFrom = { cls: openInput.dataset.cls, day: openInput.dataset.day, p: parseInt(openInput.dataset.idx) };
                     this.tileInputCommit(openInput.dataset.cls, openInput.dataset.day, parseInt(openInput.dataset.idx), openInput.value);
                 }
 
@@ -503,6 +517,9 @@ const App = {
                     this.saveData();
                     this._renderActiveStep();
                     return;
+                }
+                if (pendingSwapFrom && !(pendingSwapFrom.cls === tile.dataset.cls && pendingSwapFrom.day === tile.dataset.day && pendingSwapFrom.p === parseInt(tile.dataset.idx))) {
+                    this.state.tileSel = pendingSwapFrom;
                 }
                 this.tileClick(tile.dataset.cls, tile.dataset.day, parseInt(tile.dataset.idx));
             });
@@ -1334,7 +1351,8 @@ const App = {
                 const fc = this._subjectFamily(sub);
                 return !!(famDays[fc] && famDays[fc].has(d));
             };
-            this.days.forEach(d => { const mp = this._effPeriods(d); if(!cd[d]) cd[d] = []; for(let p=0; p<mp; p++){ const v = cd[d][p]; if(v) { const bv = this._baseOf(v); if (cur[bv] !== undefined) { cur[bv]++; if(!pd[bv].includes(d)) pd[bv].push(d); } markFamily(v, d); } } });
+            // 휴일로 잠긴 요일에 전담 토글로 이미 채워진 칸도 "이미 배정된 수"로 센다(중복 배정 방지).
+            this.days.forEach(d => { const mp = this.state.config.periods[d]; if(!cd[d]) cd[d] = []; for(let p=0; p<mp; p++){ const v = cd[d][p]; if(v) { const bv = this._baseOf(v); if (cur[bv] !== undefined) { cur[bv]++; if(!pd[bv].includes(d)) pd[bv].push(d); } markFamily(v, d); } } });
 
             const blks = [], sngs = [];
             selected.forEach(sO => {
@@ -1661,7 +1679,7 @@ const App = {
         for (let p=0; p<maxP; p++) {
             h += `<tr><td class="col-head">${p+1}</td>`;
             this.days.forEach(d => {
-                if (p < this._effPeriods(d)) {
+                if (p < this.state.config.periods[d]) {
                     const val = data[d][p] || '';
                     const isSpLocked = !!(spCells[c]?.[d]?.[p]);
                     let s = '';
@@ -1874,7 +1892,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 rows += `<tr><td class="p3-pd">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p >= this._effPeriods(d)) { rows += `<td class="p3-off"></td>`; return; }
+                    if (p >= this.state.config.periods[d]) { rows += `<td class="p3-off"></td>`; return; }
                     const v = (cd[d] || [])[p] || '';
                     const sp = v ? this._spByName(v) : null;
                     const fixed = !!(wData.specialistCells?.[cStr]?.[d]?.[p]);
@@ -2173,7 +2191,7 @@ const App = {
         for (let c = 1; c <= this.state.config.classCount; c++) {
             const cStr = String(c);
             this.days.forEach(d => {
-                for (let p = 0; p < this._effPeriods(d); p++) {
+                for (let p = 0; p < this.state.config.periods[d]; p++) {
                     if (!wData.specialistCells?.[cStr]?.[d]?.[p]) continue;
                     const v = (wData.classes[cStr] || {})[d]?.[p];
                     if (!v) continue;
@@ -2219,9 +2237,12 @@ const App = {
         for (let p = 0; p < maxP; p++) {
             h += `<div class="ts-period-label">${p + 1}</div>`;
             this.days.forEach(d => {
-                if (this._isHoliday(d)) { h += `<div class="ts-tile ts-tile-none ts-tile-holiday">${p === 0 ? '휴일' : ''}</div>`; return; }
-                if (p >= this._effPeriods(d)) { h += `<div class="ts-tile ts-tile-none"></div>`; return; }
+                if (p >= this.state.config.periods[d]) { h += `<div class="ts-tile ts-tile-none"></div>`; return; }
                 const isLocked = !!(wData.specialistCells?.[cStr]?.[d]?.[p]);
+                const isHolidayDay = this._isHoliday(d);
+                // 휴일이어도 전담 토글로 채워진 칸(isLocked)은 막지 않는다 — 고정 자리 없이 전담을
+                // 배치해야 하는 특수 주차를 위해, 채워 넣은 뒤 손으로 다른 요일로 옮길 수 있어야 함.
+                if (isHolidayDay && !isLocked) { h += `<div class="ts-tile ts-tile-none ts-tile-holiday">${p === 0 ? '휴일' : ''}</div>`; return; }
                 const val = (onlyFixed && !isLocked) ? '' : (data[d][p] || '');
                 const isSel = !!(sel && sel.cls === cStr && sel.day === d && sel.p === p);
                 // 색은 "지금 이 칸에 있는 과목 이름"을 기준으로 정함 (스왑해도 색이 자리가 아니라 과목을 따라가게)
@@ -2234,7 +2255,7 @@ const App = {
                     ? this._step3Conflicts[`${cStr}|${d}|${p}`] : null;
                 const cls = `ts-tile${!val ? ' ts-tile-empty' : ''}${isSel ? ' ts-tile-selected' : ''}` +
                             `${manual ? ' ts-tile-manual' : ''}${(!onlyFixed && isLocked) ? ' ts-tile-fixed' : ''}` +
-                            `${clash ? ' ts-tile-clash' : ''}`;
+                            `${clash ? ' ts-tile-clash' : ''}${(isHolidayDay && isLocked) ? ' ts-tile-holiday-override' : ''}`;
 
                 // 3단계(onlyFixed=false)는 자리 바꾸기만 허용 — 글자 입력·삭제는 막는다.
                 // (차시 수가 틀어지지 않게 하려는 것)
@@ -2844,7 +2865,10 @@ const App = {
             this.days.forEach(d => {
                 if (!classData[d]) classData[d] = [];
                 if (!sp.data[d]) return;
-                for (let p = 0; p < this._effPeriods(d, week); p++) {
+                // 휴일로 잠긴 요일이라도 전담 토글로 넣는 배정은 막지 않는다 — 그 주만
+                // 고정 자리 없이 전담을 배치해야 하는 경우, 여기서 넣은 뒤 손으로 다른 요일로
+                // 옮기면 되기 때문 (사용자 요청).
+                for (let p = 0; p < this.state.config.periods[d]; p++) {
                     if (!sp.data[d][p]) continue;
                     const list = String(sp.data[d][p]).split(/[,\s]+/).map(v => v.trim()).filter(Boolean);
                     if (!list.includes(cStr)) continue;
@@ -3387,7 +3411,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 h += `<tr><td class="col-head">${p+1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this._effPeriods(d, week)) {
+                    if (p < this.state.config.periods[d]) {
                         const val = sp.data[d] && sp.data[d][p] ? sp.data[d][p] : '';
                         const mk = sp.marks && sp.marks[`${d}_${p}`];
                         const style = mk ? `background-color:${mk};` : '';
@@ -3451,7 +3475,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 ph += `<tr><td>${p+1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this._effPeriods(d, this.state.sptWeek)) {
+                    if (p < this.state.config.periods[d]) {
                         if (mode === 'weekly') {
                             const weekData = this.state.history[this.state.sptWeek];
                             const subj = weekData?.classes?.[c]?.[d]?.[p] || '';
@@ -3624,7 +3648,7 @@ const App = {
             for(let p=0; p<maxP; p++) {
                 h += `<tr><td>${p+1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this._effPeriods(d)) {
+                    if (p < this.state.config.periods[d]) {
                         // Find if any specialist board targets this class for this day/period
                         const hits = [];
                         this._sp().forEach(sp => {
@@ -3853,7 +3877,7 @@ const App = {
         const visibleSps = this._sp().filter(sp => !(sp.hiddenWeeks || []).includes(this.state.currentWeek));
         const subs = [...new Set(visibleSps.map(sp => sp.subject || sp.name || '').filter(s => s))], classCount = this.state.config.classCount, sts = {};
         subs.forEach(s => { sts[s] = {}; for(let c=1; c<=classCount; c++) sts[s][c] = 0; });
-        visibleSps.forEach(sp => { const sub = sp.subject || sp.name || ''; if(!sub || !sts[sub]) return; this.days.forEach(d => { for(let p=0; p<this._effPeriods(d); p++){ const raw = sp.data[d] && sp.data[d][p]; if(!raw) continue; String(raw).split(/[,\s]+/).map(v => parseInt(v.trim())).filter(n => !isNaN(n) && n > 0).forEach(cN => { if(sts[sub][cN] !== undefined) sts[sub][cN]++; }); } }); });
+        visibleSps.forEach(sp => { const sub = sp.subject || sp.name || ''; if(!sub || !sts[sub]) return; this.days.forEach(d => { for(let p=0; p<this.state.config.periods[d]; p++){ const raw = sp.data[d] && sp.data[d][p]; if(!raw) continue; String(raw).split(/[,\s]+/).map(v => parseInt(v.trim())).filter(n => !isNaN(n) && n > 0).forEach(cN => { if(sts[sub][cN] !== undefined) sts[sub][cN]++; }); } }); });
         if (subs.length === 0) { el.innerHTML = '<div class="sp-sum-inner"><div class="sp-sum-title">배정 현황</div><p class="p-4 text-xs text-gray-400">전담 보드를 추가해주세요.</p></div>' + this.renderReferenceBoardsHTML(); return; }
         const tgts = this.state.history[this.state.currentWeek].specialistTargets || {};
         let h = `<div class="sp-sum-inner"><div class="sp-sum-title">학급별 전담 시수 집계</div><div class="table-responsive"><table class="sp-sum-table"><thead><tr><th>과목명</th><th>목표</th>`;
@@ -4036,7 +4060,7 @@ const App = {
         for (let p = 0; p < maxP; p++) {
             t += `<tr><td style="${pdS}">${p + 1}</td>`;
             this.days.forEach(d => {
-                if (p < this._effPeriods(d)) {
+                if (p < this.state.config.periods[d]) {
                     const sub = (cd[d] && cd[d][p]) || '';
                     const customBg = bgColors[d]?.[p] ?? null;
                     const isSpCell = !!(spCells[d]?.[p]);
@@ -4097,7 +4121,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 let r = `<tr><td style="${pdS}">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this._effPeriods(d)) {
+                    if (p < this.state.config.periods[d]) {
                         const sub = (cd[d] && cd[d][p]) || '';
                         const customBg = bgColors[d]?.[p] ?? null;
                         const isSpCell = !!(spCells[d]?.[p]);
@@ -4367,7 +4391,8 @@ ${bodyRows.join('')}
                 const cStr = String(c), classData = wData.classes[cStr];
                 this.days.forEach(d => {
                     if (!sp.data[d]) return;
-                    for (let p = 0; p < this._effPeriods(d, week); p++) {
+                    // 휴일로 잠긴 요일도 전담 자동 채우기 대상에 포함한다(특수 주차용 예외).
+                    for (let p = 0; p < this.state.config.periods[d]; p++) {
                         if (!sp.data[d][p]) continue;
                         const classes = String(sp.data[d][p]).split(/[,\s]+/).map(v => v.trim()).filter(Boolean);
                         if (classes.includes(cStr) && !classData[d][p]) mark(cStr, d, p, sub);
@@ -4409,7 +4434,7 @@ ${bodyRows.join('')}
         for (let row = 0; row < maxP; row++) {
             h += `<tr><td class="${p}-pd-td">${row + 1}</td>`;
             this.days.forEach(d => {
-                if (row < this._effPeriods(d)) {
+                if (row < this.state.config.periods[d]) {
                     const sub = (cd[d] && cd[d][row]) || '';
                     const customBg = bgColors[d]?.[row] ?? null;
                     const isSpCell = !!(spCells[d]?.[row]);
@@ -4453,7 +4478,7 @@ ${bodyRows.join('')}
         for (let row = 0; row < maxP; row++) {
             h += `<tr><td class="${p}-pd-td">${row + 1}</td>`;
             this.days.forEach(d => {
-                if (row < this._effPeriods(d)) {
+                if (row < this.state.config.periods[d]) {
                     const val = (sp.data && sp.data[d] && sp.data[d][row]) ? sp.data[d][row] : '';
                     const markBg = sp.marks && sp.marks[`${d}_${row}`];
                     const markStyle = markBg ? ` style="background-color:${markBg};-webkit-print-color-adjust:exact;print-color-adjust:exact;"` : '';
@@ -4632,7 +4657,7 @@ ${bodyRows.join('')}
             for (let p = 0; p < maxP; p++) {
                 t += `<tr><td style="${pdStyle}">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this._effPeriods(d)) {
+                    if (p < this.state.config.periods[d]) {
                         const sub = (cd[d] && cd[d][p]) || '';
                         const sp = this._spForCell(c, d, p);
                         const bg = (sp && sp.bg) ? `background:${sp.bg};` : '';
@@ -4655,7 +4680,7 @@ ${bodyRows.join('')}
             for (let p = 0; p < maxP; p++) {
                 t += `<tr><td style="${pdStyle}">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this._effPeriods(d)) {
+                    if (p < this.state.config.periods[d]) {
                         const val = (sp.data && sp.data[d] && sp.data[d][p]) || '';
                         t += `<td style="${tdStyle}">${val}</td>`;
                     } else {
@@ -4711,7 +4736,7 @@ ${bodyRows.join('')}
             if ((sp.hiddenWeeks || []).includes(this.state.currentWeek)) return;
             const spName = sp.subject || '전담';
             this.days.forEach(d => {
-                const maxP = this._effPeriods(d) || 0;
+                const maxP = this.state.config.periods[d] || 0;
                 for (let p = 0; p < maxP; p++) {
                     const val = sp.data[d] && sp.data[d][p] ? String(sp.data[d][p]).trim() : '';
                     if (!val) continue;
@@ -4737,7 +4762,7 @@ ${bodyRows.join('')}
             const counts = {};
             this.state.config.subjects.forEach(s => { counts[s.name] = 0; });
             this.days.forEach(d => {
-                const mp = this._effPeriods(d) || 0;
+                const mp = this.state.config.periods[d] || 0;
                 for (let p = 0; p < mp; p++) {
                     const v = (classData[d]?.[p] || '').trim();
                     if (v && counts[v] !== undefined) counts[v]++;

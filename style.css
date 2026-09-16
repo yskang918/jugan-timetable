@@ -951,6 +951,8 @@ main.container { display: none !important; }
     border-color: #fca5a5; color: #b91c1c;
     font-size: 0.68rem; font-weight: 700;
 }
+/* 휴일인데도 전담 토글로 채워진 칸 — 눌러서 다른 요일로 옮길 수 있음을 보여준다 */
+.ts-tile-holiday-override { border-style: dashed; border-color: #f97316; box-shadow: 0 0 0 1px #fed7aa inset; }
 
 .ts-tile-label {
     font-size: clamp(0.6rem, 0.85vw, 0.85rem); font-weight: 700; color: var(--text-main);
