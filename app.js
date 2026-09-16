@@ -27,7 +27,9 @@ const App = {
         isAdmin: false,
         isDirty: false, // 서버 저장 후 수정 여부
         isSpDirty: false, // 전담 미저장 여부
-        classSettings: {} // { [classNum]: { [subName]: { enabled, periods, preferredSlot, blockSize } } }
+        classSettings: {}, // { [classNum]: { [subName]: { enabled, periods, preferredSlot, blockSize } } }
+        tileSel: null,
+        tileEditing: null // 1단계에서 "연필" 눌러 글자 직접 수정 중인 칸
     },
 
     days: ["월", "화", "수", "목", "금"],
@@ -202,6 +204,7 @@ const App = {
             }
         }
         this.state.tileSel = null;
+        this.state.tileEditing = null;
         this.saveData();
         this._renderActiveStep();
     },
@@ -511,9 +514,19 @@ const App = {
                 const xBtn = e.target.closest('.ts-tile-x');
                 if (xBtn) { this.tileClearX(xBtn.dataset.cls, xBtn.dataset.day, parseInt(xBtn.dataset.idx)); return; }
 
+                // 연필(✏️) — 선택된 칸의 글자만 직접 바꾸고 싶을 때. 이걸 누르지 않는 한
+                // 내용이 있는 칸을 선택해도 입력칸이 되지 않고, 다른 칸을 누르면 자리 바꾸기로 간다.
+                const editBtn = e.target.closest('.ts-tile-edit');
+                if (editBtn) {
+                    this.state.tileEditing = { cls: editBtn.dataset.cls, day: editBtn.dataset.day, p: parseInt(editBtn.dataset.idx) };
+                    this._renderActiveStep();
+                    return;
+                }
+
                 const tile = e.target.closest('.ts-tile');
                 if (!tile || tile.classList.contains('ts-tile-none')) {
                     this.state.tileSel = null;
+                    this.state.tileEditing = null;
                     this.saveData();
                     this._renderActiveStep();
                     return;
@@ -2232,7 +2245,7 @@ const App = {
 
         let h = `<div class="ts-grid"><div></div>${this.days.map(d => {
             const off = this._isHoliday(d);
-            return `<button type="button" class="ts-head${off ? ' ts-head-off' : ''}" data-day="${d}" title="${off ? '눌러서 휴일 해제' : '눌러서 휴일로 잠그기'}">${d}${off ? '<br><span class="ts-head-off-tag">휴일</span>' : ''}</button>`;
+            return `<button type="button" class="ts-head${off ? ' ts-head-off' : ''}" data-day="${d}" title="${off ? '눌러서 휴일 해제' : '눌러서 휴일로 잠그기'}">${d}</button>`;
         }).join('')}`;
         for (let p = 0; p < maxP; p++) {
             h += `<div class="ts-period-label">${p + 1}</div>`;
@@ -2245,6 +2258,8 @@ const App = {
                 if (isHolidayDay && !isLocked) { h += `<div class="ts-tile ts-tile-none ts-tile-holiday">${p === 0 ? '휴일' : ''}</div>`; return; }
                 const val = (onlyFixed && !isLocked) ? '' : (data[d][p] || '');
                 const isSel = !!(sel && sel.cls === cStr && sel.day === d && sel.p === p);
+                const editing = this.state.tileEditing;
+                const isEditing = !!(editing && editing.cls === cStr && editing.day === d && editing.p === p);
                 // 색은 "지금 이 칸에 있는 과목 이름"을 기준으로 정함 (스왑해도 색이 자리가 아니라 과목을 따라가게)
                 const sp = val ? this._spByName(val) : null;
                 const bg = (!isSel && sp && sp.bg) ? ` style="background-color:${sp.bg};"` : '';
@@ -2257,12 +2272,22 @@ const App = {
                             `${manual ? ' ts-tile-manual' : ''}${(!onlyFixed && isLocked) ? ' ts-tile-fixed' : ''}` +
                             `${clash ? ' ts-tile-clash' : ''}${(isHolidayDay && isLocked) ? ' ts-tile-holiday-override' : ''}`;
 
-                // 3단계(onlyFixed=false)는 자리 바꾸기만 허용 — 글자 입력·삭제는 막는다.
-                // (차시 수가 틀어지지 않게 하려는 것)
-                if (isSel && onlyFixed) {
+                // 1단계(onlyFixed)는 상황에 따라 세 가지로 갈린다.
+                // ① 빈 칸을 막 선택했거나(=아직 아무 내용이 없어 바꿀 자리가 없음) ② 연필을 눌러
+                //    "이 칸 글자만 바꾸기"를 선택한 경우 → 글자를 직접 입력하는 칸으로 보여준다.
+                // ③ 내용이 있는 칸을 선택한 경우(빈 칸이 아님) → 입력칸이 아니라 "선택됨" 표시만
+                //    하고 연필(✏️ 글자 바꾸기)·✕(지우기) 버튼만 보여준다. 다른 칸을 누르면 자리가
+                //    바뀐다 — 타이핑 모드와 자리 바꾸기 모드를 확실히 구분하기 위한 것.
+                if (onlyFixed && isSel && (!val || isEditing)) {
                     h += `<div class="${cls}" data-cls="${cStr}" data-day="${d}" data-idx="${p}">
                         <input type="text" class="ts-tile-input" value="${val}" data-cls="${cStr}" data-day="${d}" data-idx="${p}">
                         ${val ? `<div class="ts-tile-x" data-cls="${cStr}" data-day="${d}" data-idx="${p}">✕</div>` : ''}
+                    </div>`;
+                } else if (onlyFixed && isSel && val) {
+                    h += `<div class="${cls} ts-tile-swap-ready" data-cls="${cStr}" data-day="${d}" data-idx="${p}">
+                        <span class="ts-tile-label">${val}</span>
+                        <div class="ts-tile-edit" data-cls="${cStr}" data-day="${d}" data-idx="${p}" title="글자만 바꾸기">✏️</div>
+                        <div class="ts-tile-x" data-cls="${cStr}" data-day="${d}" data-idx="${p}">✕</div>
                     </div>`;
                 } else {
                     h += `<div class="${cls}"${bg} data-cls="${cStr}" data-day="${d}" data-idx="${p}"><span class="ts-tile-label">${val}</span>${
@@ -2342,7 +2367,7 @@ const App = {
                 before: () => { hideAll('tile-step-overlay'); this.openTileStep(); },
                 sel: '#tile-step-body .ts-class-card',
                 title: '② 1단계 — 전담 시간표 확인',
-                text: '전담 수업이 미리 채워져 있어요.<br>과목을 누르고 다른 칸을 누르면 <b>자리가 바뀌어요</b>. ✕는 지우기예요.'
+                text: '전담 수업이 미리 채워져 있어요.<br>과목을 누르고 다른 칸을 누르면 <b>자리가 바뀌어요</b>.<br>✏️는 글자만 바꾸기, ✕는 지우기예요.'
             },
             {
                 sel: '#tile-step-bar',
@@ -2686,6 +2711,7 @@ const App = {
             isSpDirty: false,
             classSettings: {},
             tileSel: null,
+            tileEditing: null,
             isSample: true
         };
         document.getElementById('library-overlay').classList.add('hide');
@@ -2895,6 +2921,7 @@ const App = {
     tileClick(cStr, d, p) {
         const sel = this.state.tileSel;
         const wData = this.state.history[this.state.currentWeek];
+        this.state.tileEditing = null;
         if (!sel) {
             this.state.tileSel = { cls: cStr, day: d, p };
         } else if (sel.cls === cStr && sel.day === d && sel.p === p) {
@@ -2937,6 +2964,7 @@ const App = {
         wData.classes[cStr][d][p] = '';
         if (wData.specialistCells?.[cStr]?.[d]) delete wData.specialistCells[cStr][d][p];
         this.state.tileSel = null;
+        this.state.tileEditing = null;
         this.state.isDirty = true;
         this._syncSpecialistTargets(this.state.currentWeek); // 2단계 차시에 즉시 반영
         this.saveData();
@@ -2958,6 +2986,7 @@ const App = {
             delete sc[cStr][d][p];
         }
         this.state.tileSel = null;
+        this.state.tileEditing = null;
         this.state.isDirty = true;
         this._syncSpecialistTargets(this.state.currentWeek); // 2단계 차시에 즉시 반영
         this.saveData();

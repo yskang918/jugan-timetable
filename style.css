@@ -923,7 +923,6 @@ main.container { display: none !important; }
 .ts-grid .ts-head-off {
     background: #fee2e2; color: #dc2626; border-color: #fca5a5;
 }
-.ts-head-off-tag { font-size: 0.62rem; font-weight: 700; }
 #step3-body .ts-head { cursor: default; }
 #step3-body .ts-head:not(.ts-head-off):hover { background: transparent; color: var(--text-sub); border-color: transparent; }
 .ts-grid .ts-period-label {
@@ -991,6 +990,18 @@ main.container { display: none !important; }
     cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
     animation: none;
 }
+
+/* 선택된 칸에서 "글자만 바꾸기"로 들어가는 연필 버튼 — ✕(지우기)와 자리를 구분한다 */
+.ts-tile-edit {
+    position: absolute; top: -6px; left: -6px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; border: 2px solid #ec4899;
+    font-size: 0.62rem; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+    animation: none;
+}
+.ts-tile-swap-ready { cursor: pointer; }
 
 /* 화면이 좁아지면 열을 줄이되, 그만큼 세로가 길어지므로 이때는 스크롤을 허용 */
 @media (max-width: 1400px) {
