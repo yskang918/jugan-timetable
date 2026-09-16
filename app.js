@@ -165,6 +165,38 @@ const App = {
         return this._sp(week).find(sp => (sp.subject || sp.name) === name && !(sp.hiddenWeeks || []).includes(w)) || null;
     },
 
+    // 특정 요일이 이번 주에 '휴일'로 잠겨 있는지
+    _isHoliday(d, week) {
+        const wData = this.state.history[(week !== undefined && week !== null) ? week : this.state.currentWeek];
+        return !!(wData && wData.holidays && wData.holidays[d]);
+    },
+
+    // 휴일이면 0교시 취급 — 자동 배정·시수 계산이 그 요일을 건너뛰게 함
+    _effPeriods(d, week) {
+        return this._isHoliday(d, week) ? 0 : this.state.config.periods[d];
+    },
+
+    // 요일 헤더 버튼을 눌러 이번 주만 그 요일을 휴일로 잠그거나 푼다
+    toggleHolidayDay(d) {
+        const wData = this.state.history[this.state.currentWeek];
+        if (!wData) return;
+        if (!wData.holidays) wData.holidays = {};
+        const turningOn = !wData.holidays[d];
+        wData.holidays[d] = turningOn;
+        if (turningOn) {
+            // 잠그는 요일에 이미 들어간 내용·전담 고정은 모두 비운다
+            for (let c = 1; c <= this.state.config.classCount; c++) {
+                const cStr = String(c);
+                if (wData.classes[cStr]) wData.classes[cStr][d] = [];
+                if (wData.specialistCells?.[cStr]) delete wData.specialistCells[cStr][d];
+                if (wData.bgColors?.[cStr]) delete wData.bgColors[cStr][d];
+            }
+        }
+        this.state.tileSel = null;
+        this.saveData();
+        this._renderActiveStep();
+    },
+
     initWeekData(week) {
         if (!this.state.history[week]) {
             const targets = {};
@@ -173,7 +205,7 @@ const App = {
             for (let cNum = 1; cNum <= this.state.config.classCount; cNum++) {
                 classes[cNum] = { "월":[], "화":[], "수":[], "목":[], "금":[] };
             }
-            this.state.history[week] = { targets, classes, bgColors: {}, specialistTargets: {}, specialistMemo: '', weeklyMemo: '', specialistCells: {}, specialists: [], fixedSlots: [], specialistAutofilled: false };
+            this.state.history[week] = { targets, classes, bgColors: {}, specialistTargets: {}, specialistMemo: '', weeklyMemo: '', specialistCells: {}, specialists: [], fixedSlots: [], specialistAutofilled: false, holidays: {} };
         }
     },
 
@@ -447,6 +479,14 @@ const App = {
             if (!el) return;
             el.addEventListener('mousedown', (e) => {
                 if (e.target.closest('.ts-tile-input')) return; // 입력 중인 칸 자체를 누르는 건 그대로 둠
+
+                const headBtn = e.target.closest('.ts-head');
+                if (headBtn && bodyId === 'tile-step-body') {
+                    e.preventDefault();
+                    this.toggleHolidayDay(headBtn.dataset.day);
+                    return;
+                }
+                if (headBtn) { e.preventDefault(); return; } // 3단계에서는 요일 잠금을 건드리지 않음
                 e.preventDefault();
 
                 const openInput = el.querySelector('.ts-tile-input');
@@ -1294,7 +1334,7 @@ const App = {
                 const fc = this._subjectFamily(sub);
                 return !!(famDays[fc] && famDays[fc].has(d));
             };
-            this.days.forEach(d => { const mp = this.state.config.periods[d]; if(!cd[d]) cd[d] = []; for(let p=0; p<mp; p++){ const v = cd[d][p]; if(v) { const bv = this._baseOf(v); if (cur[bv] !== undefined) { cur[bv]++; if(!pd[bv].includes(d)) pd[bv].push(d); } markFamily(v, d); } } });
+            this.days.forEach(d => { const mp = this._effPeriods(d); if(!cd[d]) cd[d] = []; for(let p=0; p<mp; p++){ const v = cd[d][p]; if(v) { const bv = this._baseOf(v); if (cur[bv] !== undefined) { cur[bv]++; if(!pd[bv].includes(d)) pd[bv].push(d); } markFamily(v, d); } } });
 
             const blks = [], sngs = [];
             selected.forEach(sO => {
@@ -1320,13 +1360,13 @@ const App = {
             const ass = (sub, size, ps, pe) => {
                 const sd = [...this.days].sort(() => Math.random() - 0.5);
                 // 1순위: 선호 시간대 + 같은 날 중복 없음 + 같은 계열 겹침 없음
-                for (let d of sd) { if (pd[sub].includes(d) || famBlocked(sub, d)) continue; const mp = this.state.config.periods[d]; for (let p = ps; p <= Math.min(pe, mp - size); p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; pd[sub].push(d); markFamily(sub, d); return true; } } }
+                for (let d of sd) { if (pd[sub].includes(d) || famBlocked(sub, d)) continue; const mp = this._effPeriods(d); for (let p = ps; p <= Math.min(pe, mp - size); p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; pd[sub].push(d); markFamily(sub, d); return true; } } }
                 // 2순위: 전체 시간대 + 같은 날 중복 없음 + 같은 계열 겹침 없음
-                for (let d of sd) { if (pd[sub].includes(d) || famBlocked(sub, d)) continue; const mp = this.state.config.periods[d]; for (let p = 0; p <= mp - size; p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; pd[sub].push(d); markFamily(sub, d); return true; } } }
+                for (let d of sd) { if (pd[sub].includes(d) || famBlocked(sub, d)) continue; const mp = this._effPeriods(d); for (let p = 0; p <= mp - size; p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; pd[sub].push(d); markFamily(sub, d); return true; } } }
                 // 3순위: 같은 날 중복은 피하되, 같은 계열 겹침은 허용(빈 칸 부족 시 차선)
-                for (let d of sd) { if (pd[sub].includes(d)) continue; const mp = this.state.config.periods[d]; for (let p = 0; p <= mp - size; p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; pd[sub].push(d); markFamily(sub, d); return true; } } }
+                for (let d of sd) { if (pd[sub].includes(d)) continue; const mp = this._effPeriods(d); for (let p = 0; p <= mp - size; p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; pd[sub].push(d); markFamily(sub, d); return true; } } }
                 // 최후 수단: 빈 칸이면 어디든 배치
-                for (let d of sd) { const mp = this.state.config.periods[d]; for (let p = 0; p <= mp - size; p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; markFamily(sub, d); return true; } } }
+                for (let d of sd) { const mp = this._effPeriods(d); for (let p = 0; p <= mp - size; p++) { let ok = true; for(let k=0; k<size; k++) if(cd[d][p+k]) ok = false; if(ok) { for(let k=0; k<size; k++) cd[d][p+k] = sub; markFamily(sub, d); return true; } } }
                 if (size > 1) { for(let i=0; i<size; i++) ass(sub, 1, ps, pe); return true; } return false;
             };
 
@@ -1621,7 +1661,7 @@ const App = {
         for (let p=0; p<maxP; p++) {
             h += `<tr><td class="col-head">${p+1}</td>`;
             this.days.forEach(d => {
-                if (p < this.state.config.periods[d]) {
+                if (p < this._effPeriods(d)) {
                     const val = data[d][p] || '';
                     const isSpLocked = !!(spCells[c]?.[d]?.[p]);
                     let s = '';
@@ -1741,7 +1781,7 @@ const App = {
             .map(sub => ({ sub, got: placed[sub] || 0, want: wData.targets[sub] || 0 }));
         const empty = this.days.reduce((a, d) => {
             let n = 0;
-            for (let p = 0; p < this.state.config.periods[d]; p++) if (!(cd[d] || [])[p]) n++;
+            for (let p = 0; p < this._effPeriods(d); p++) if (!(cd[d] || [])[p]) n++;
             return a + n;
         }, 0);
         return { rows, empty };
@@ -1834,7 +1874,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 rows += `<tr><td class="p3-pd">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p >= this.state.config.periods[d]) { rows += `<td class="p3-off"></td>`; return; }
+                    if (p >= this._effPeriods(d)) { rows += `<td class="p3-off"></td>`; return; }
                     const v = (cd[d] || [])[p] || '';
                     const sp = v ? this._spByName(v) : null;
                     const fixed = !!(wData.specialistCells?.[cStr]?.[d]?.[p]);
@@ -2133,7 +2173,7 @@ const App = {
         for (let c = 1; c <= this.state.config.classCount; c++) {
             const cStr = String(c);
             this.days.forEach(d => {
-                for (let p = 0; p < this.state.config.periods[d]; p++) {
+                for (let p = 0; p < this._effPeriods(d); p++) {
                     if (!wData.specialistCells?.[cStr]?.[d]?.[p]) continue;
                     const v = (wData.classes[cStr] || {})[d]?.[p];
                     if (!v) continue;
@@ -2172,11 +2212,15 @@ const App = {
         if (!wData.classes[cStr]) wData.classes[cStr] = { "월": [], "화": [], "수": [], "목": [], "금": [] };
         const data = wData.classes[cStr];
 
-        let h = `<div class="ts-grid"><div></div>${this.days.map(d => `<div class="ts-head">${d}</div>`).join('')}`;
+        let h = `<div class="ts-grid"><div></div>${this.days.map(d => {
+            const off = this._isHoliday(d);
+            return `<button type="button" class="ts-head${off ? ' ts-head-off' : ''}" data-day="${d}" title="${off ? '눌러서 휴일 해제' : '눌러서 휴일로 잠그기'}">${d}${off ? '<br><span class="ts-head-off-tag">휴일</span>' : ''}</button>`;
+        }).join('')}`;
         for (let p = 0; p < maxP; p++) {
             h += `<div class="ts-period-label">${p + 1}</div>`;
             this.days.forEach(d => {
-                if (p >= this.state.config.periods[d]) { h += `<div class="ts-tile ts-tile-none"></div>`; return; }
+                if (this._isHoliday(d)) { h += `<div class="ts-tile ts-tile-none ts-tile-holiday">${p === 0 ? '휴일' : ''}</div>`; return; }
+                if (p >= this._effPeriods(d)) { h += `<div class="ts-tile ts-tile-none"></div>`; return; }
                 const isLocked = !!(wData.specialistCells?.[cStr]?.[d]?.[p]);
                 const val = (onlyFixed && !isLocked) ? '' : (data[d][p] || '');
                 const isSel = !!(sel && sel.cls === cStr && sel.day === d && sel.p === p);
@@ -2283,6 +2327,11 @@ const App = {
                 sel: '#tile-step-bar',
                 title: '이번 주 전담 켜고 끄기',
                 text: '이번 주에 쓸 전담만 켜두세요.<br><b>끄면</b> 빠지고, <b>켜면</b> 다시 들어와요.'
+            },
+            {
+                sel: '#tile-step-body .ts-head',
+                title: '평일인데 휴일이라면',
+                text: '<b>월화수목금</b> 글자를 누르면 그 요일이 <b style="color:#dc2626">휴일</b>로 잠겨요.<br>잠긴 요일에는 과목이 들어가지 않아요. 다시 누르면 풀려요.'
             },
             {
                 sel: '#tile-step-overlay .ts-header-sub',
@@ -2523,7 +2572,7 @@ const App = {
         for (let c = 1; c <= cc; c++) {
             const cd = wData.classes?.[String(c)] || {};
             this.days.forEach(d => {
-                for (let p = 0; p < this.state.config.periods[d]; p++) {
+                for (let p = 0; p < this._effPeriods(d, w); p++) {
                     total++;
                     if ((cd[d] || [])[p]) filled++;
                 }
@@ -2795,7 +2844,7 @@ const App = {
             this.days.forEach(d => {
                 if (!classData[d]) classData[d] = [];
                 if (!sp.data[d]) return;
-                for (let p = 0; p < this.state.config.periods[d]; p++) {
+                for (let p = 0; p < this._effPeriods(d, week); p++) {
                     if (!sp.data[d][p]) continue;
                     const list = String(sp.data[d][p]).split(/[,\s]+/).map(v => v.trim()).filter(Boolean);
                     if (!list.includes(cStr)) continue;
@@ -3338,7 +3387,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 h += `<tr><td class="col-head">${p+1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this.state.config.periods[d]) {
+                    if (p < this._effPeriods(d, week)) {
                         const val = sp.data[d] && sp.data[d][p] ? sp.data[d][p] : '';
                         const mk = sp.marks && sp.marks[`${d}_${p}`];
                         const style = mk ? `background-color:${mk};` : '';
@@ -3402,7 +3451,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 ph += `<tr><td>${p+1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this.state.config.periods[d]) {
+                    if (p < this._effPeriods(d, this.state.sptWeek)) {
                         if (mode === 'weekly') {
                             const weekData = this.state.history[this.state.sptWeek];
                             const subj = weekData?.classes?.[c]?.[d]?.[p] || '';
@@ -3575,7 +3624,7 @@ const App = {
             for(let p=0; p<maxP; p++) {
                 h += `<tr><td>${p+1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this.state.config.periods[d]) {
+                    if (p < this._effPeriods(d)) {
                         // Find if any specialist board targets this class for this day/period
                         const hits = [];
                         this._sp().forEach(sp => {
@@ -3804,7 +3853,7 @@ const App = {
         const visibleSps = this._sp().filter(sp => !(sp.hiddenWeeks || []).includes(this.state.currentWeek));
         const subs = [...new Set(visibleSps.map(sp => sp.subject || sp.name || '').filter(s => s))], classCount = this.state.config.classCount, sts = {};
         subs.forEach(s => { sts[s] = {}; for(let c=1; c<=classCount; c++) sts[s][c] = 0; });
-        visibleSps.forEach(sp => { const sub = sp.subject || sp.name || ''; if(!sub || !sts[sub]) return; this.days.forEach(d => { for(let p=0; p<this.state.config.periods[d]; p++){ const raw = sp.data[d] && sp.data[d][p]; if(!raw) continue; String(raw).split(/[,\s]+/).map(v => parseInt(v.trim())).filter(n => !isNaN(n) && n > 0).forEach(cN => { if(sts[sub][cN] !== undefined) sts[sub][cN]++; }); } }); });
+        visibleSps.forEach(sp => { const sub = sp.subject || sp.name || ''; if(!sub || !sts[sub]) return; this.days.forEach(d => { for(let p=0; p<this._effPeriods(d); p++){ const raw = sp.data[d] && sp.data[d][p]; if(!raw) continue; String(raw).split(/[,\s]+/).map(v => parseInt(v.trim())).filter(n => !isNaN(n) && n > 0).forEach(cN => { if(sts[sub][cN] !== undefined) sts[sub][cN]++; }); } }); });
         if (subs.length === 0) { el.innerHTML = '<div class="sp-sum-inner"><div class="sp-sum-title">배정 현황</div><p class="p-4 text-xs text-gray-400">전담 보드를 추가해주세요.</p></div>' + this.renderReferenceBoardsHTML(); return; }
         const tgts = this.state.history[this.state.currentWeek].specialistTargets || {};
         let h = `<div class="sp-sum-inner"><div class="sp-sum-title">학급별 전담 시수 집계</div><div class="table-responsive"><table class="sp-sum-table"><thead><tr><th>과목명</th><th>목표</th>`;
@@ -3987,7 +4036,7 @@ const App = {
         for (let p = 0; p < maxP; p++) {
             t += `<tr><td style="${pdS}">${p + 1}</td>`;
             this.days.forEach(d => {
-                if (p < this.state.config.periods[d]) {
+                if (p < this._effPeriods(d)) {
                     const sub = (cd[d] && cd[d][p]) || '';
                     const customBg = bgColors[d]?.[p] ?? null;
                     const isSpCell = !!(spCells[d]?.[p]);
@@ -4048,7 +4097,7 @@ const App = {
             for (let p = 0; p < maxP; p++) {
                 let r = `<tr><td style="${pdS}">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this.state.config.periods[d]) {
+                    if (p < this._effPeriods(d)) {
                         const sub = (cd[d] && cd[d][p]) || '';
                         const customBg = bgColors[d]?.[p] ?? null;
                         const isSpCell = !!(spCells[d]?.[p]);
@@ -4318,7 +4367,7 @@ ${bodyRows.join('')}
                 const cStr = String(c), classData = wData.classes[cStr];
                 this.days.forEach(d => {
                     if (!sp.data[d]) return;
-                    for (let p = 0; p < this.state.config.periods[d]; p++) {
+                    for (let p = 0; p < this._effPeriods(d, week); p++) {
                         if (!sp.data[d][p]) continue;
                         const classes = String(sp.data[d][p]).split(/[,\s]+/).map(v => v.trim()).filter(Boolean);
                         if (classes.includes(cStr) && !classData[d][p]) mark(cStr, d, p, sub);
@@ -4360,7 +4409,7 @@ ${bodyRows.join('')}
         for (let row = 0; row < maxP; row++) {
             h += `<tr><td class="${p}-pd-td">${row + 1}</td>`;
             this.days.forEach(d => {
-                if (row < this.state.config.periods[d]) {
+                if (row < this._effPeriods(d)) {
                     const sub = (cd[d] && cd[d][row]) || '';
                     const customBg = bgColors[d]?.[row] ?? null;
                     const isSpCell = !!(spCells[d]?.[row]);
@@ -4404,7 +4453,7 @@ ${bodyRows.join('')}
         for (let row = 0; row < maxP; row++) {
             h += `<tr><td class="${p}-pd-td">${row + 1}</td>`;
             this.days.forEach(d => {
-                if (row < this.state.config.periods[d]) {
+                if (row < this._effPeriods(d)) {
                     const val = (sp.data && sp.data[d] && sp.data[d][row]) ? sp.data[d][row] : '';
                     const markBg = sp.marks && sp.marks[`${d}_${row}`];
                     const markStyle = markBg ? ` style="background-color:${markBg};-webkit-print-color-adjust:exact;print-color-adjust:exact;"` : '';
@@ -4583,7 +4632,7 @@ ${bodyRows.join('')}
             for (let p = 0; p < maxP; p++) {
                 t += `<tr><td style="${pdStyle}">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this.state.config.periods[d]) {
+                    if (p < this._effPeriods(d)) {
                         const sub = (cd[d] && cd[d][p]) || '';
                         const sp = this._spForCell(c, d, p);
                         const bg = (sp && sp.bg) ? `background:${sp.bg};` : '';
@@ -4606,7 +4655,7 @@ ${bodyRows.join('')}
             for (let p = 0; p < maxP; p++) {
                 t += `<tr><td style="${pdStyle}">${p + 1}</td>`;
                 this.days.forEach(d => {
-                    if (p < this.state.config.periods[d]) {
+                    if (p < this._effPeriods(d)) {
                         const val = (sp.data && sp.data[d] && sp.data[d][p]) || '';
                         t += `<td style="${tdStyle}">${val}</td>`;
                     } else {
@@ -4662,7 +4711,7 @@ ${bodyRows.join('')}
             if ((sp.hiddenWeeks || []).includes(this.state.currentWeek)) return;
             const spName = sp.subject || '전담';
             this.days.forEach(d => {
-                const maxP = this.state.config.periods[d] || 0;
+                const maxP = this._effPeriods(d) || 0;
                 for (let p = 0; p < maxP; p++) {
                     const val = sp.data[d] && sp.data[d][p] ? String(sp.data[d][p]).trim() : '';
                     if (!val) continue;
@@ -4688,7 +4737,7 @@ ${bodyRows.join('')}
             const counts = {};
             this.state.config.subjects.forEach(s => { counts[s.name] = 0; });
             this.days.forEach(d => {
-                const mp = this.state.config.periods[d] || 0;
+                const mp = this._effPeriods(d) || 0;
                 for (let p = 0; p < mp; p++) {
                     const v = (classData[d]?.[p] || '').trim();
                     if (v && counts[v] !== undefined) counts[v]++;
